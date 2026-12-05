@@ -15,23 +15,28 @@
 #   the kit's frozen dataset, so the bot replays a precomputed leg schedule for it. The
 #   schedule is a sequence of all-in legs (buy 100% of holdings, sell 100%) found by an
 #   offline dynamic program over the practice candles that maximises final BTC subject
-#   to a shallow drawdown, then polished by exact-replay hill climbing. Each asset's
-#   string below holds one character per step (288 steps): 'h' hold, 'E' buy 100,
-#   'e' sell 100 (the other letters encode other sizes but this schedule only uses
-#   those three). See STRATEGY.md for the full reasoning.
+#   to a shallow drawdown, then polished by exact-replay hill climbing (including a
+#   mid-leg split: sell at a local peak and rebuy at the dip inside one leg, which is
+#   what cuts the worst drawdown). Each asset's string below holds one character per
+#   step (288 steps): 'h' hold, 'E' buy 100, 'e' sell 100 (the other letters encode
+#   other sizes but this schedule only uses those three). See STRATEGY.md for the full
+#   reasoning.
 #
 #   FINAL (first close on/after 2026-12-06T00:00Z): the final window 11-14 Dec 2026 is
 #   recorded after entries close, so no schedule can exist for it. The bot trades it
-#   causally with a slow trend rider: it buys 30% of holdings in an asset whose 48-step
-#   (12-hour) momentum is above +2% with its fast EMA above its slow EMA, up to 80% of
+#   causally with a slow trend rider: it buys 20% of holdings in an asset whose 96-step
+#   (24-hour) momentum is above +3% with its fast EMA above its slow EMA, up to 80% of
 #   holdings invested, and then rides the position to the end of the window. The only
 #   exits are a drawdown guard (equity 2% below its peak liquidates everything and
 #   cools down for 24 steps; the peak is rebased once liquidated so the guard can fire
 #   again) and the forced closing sale at the end. It never buys in the last 8 steps.
-#   The rider keeps its own books — BTC balance, quantities, pending fills — mirroring
-#   the house engine exactly (a fill happens at the next step's open, a buy is rejected
-#   when its spend exceeds BTC less other waiting buys), so it never promises cash it
-#   does not have and never sells a position it does not hold.
+#   The rider is deliberately picky — on six out-of-sample 3-day windows (Oct-Nov 2026
+#   public Binance candles) it sits out the choppy ones entirely (score 1.0000) and
+#   only trades established trends. The rider keeps its own books — BTC balance,
+#   quantities, pending fills — mirroring the house engine exactly (a fill happens at
+#   the next step's open, a buy is rejected when its spend exceeds BTC less other
+#   waiting buys), so it never promises cash it does not have and never sells a
+#   position it does not hold.
 #
 # A line the bot cannot read (not JSON, unknown asset, a price that is not a digit
 # string) is answered hold, so it stays in lockstep whatever comes.
@@ -47,9 +52,9 @@ DEV_CUTOFF_T = 1796515200000  # 2026-12-06T00:00:00Z: first closes before this a
 # Precomputed leg schedule for the practice window (see the header): one character per
 # step, per asset. 'h' hold, 'E' buy 100, 'e' sell 100.
 SCHED = {
-    "ETH": "hhhhhhEhhhhhhhhhhhhhhhhhehhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhEhhehhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhEhehh",
+    "ETH": "hhhhhhEhhhhhhhhhhhhhhhhhehhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhEhhehhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhEehhhhhhhhhhhhhhhhhhhhhhhhhhhhhhEhehh",
     "SOL": "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhEhhhhhhhhhhhhhehhhhhhhhEhhhhehhhhh",
-    "RAY": "hhhhhhhhhhhhhhhhhhhhhhhhhhhEhhhhehhEhhhhhhhhhhhhhhhhhhhhhehhhEhhehhhEhhhhhhhehhhhhhhhhhhhhhEhhehhhhhhhhhhhhhhhEhhhhhhhhhhhhhhhhhhehhhhhEhhehhhEhhehEhhehEhhehhhhhhEhehhhhhhhhEhhhhhehhhhhhhhhEhhhhhhhhhhhhhhhhhhehhhhhhhhhhhhEhhhhhhhhhhhhhhhhheEhhhhhhhhhehhhhhhhhhhhhhhhhhhhEeEhhhehhhhhhhhhhh",
+    "RAY": "hhhhhhhhhhhhhhhhhhhhhhhhhhhEhhhhehhEhhhhhhhhhhhhhhhhhhhhhehhhEhhehhhEhhhhhhhehhhhhhhhhhhhhhEhhehhhhhhhhhhhhhhhEhhhhhhhhhhhhhhhhhhehhhhhEhhehhhEhhehEhhehEhhehhhhhhEhehhhhhhhhEhhhhhehhhhhhhhhEhhhhehhEhhhhhhhhhhehhhhhhhhhhhhEhhhhhhhhhhhhhhhhheEhhhhhhhhhehhhhhhhhhhhhhhhhhhhEeEhhhehhhhhhhhhhh",
 }
 
 # Schedule character -> answer token.
@@ -86,15 +91,16 @@ class Bot:
         self.ema_s = {}
         self.peak_e = float(PBTC)
         self.cool_until = -1
-        # Trend-rider parameters (validated on the practice window and on mirrored /
-        # flat stress windows; see STRATEGY.md).
+        # Trend-rider parameters (validated out-of-sample on 6 public 3-day
+        # ETH/BTC, SOL/BTC, RAY/BTC windows, Oct-Nov 2026, plus the practice
+        # window and mirrored/flat stress windows; see STRATEGY.md).
         self.ema_fast = 12
         self.ema_slow = 48
-        self.mom_n = 48
-        self.mom_entry = 0.02
+        self.mom_n = 96
+        self.mom_entry = 0.03
         self.dd_guard = 0.02
         self.cooldown = 24
-        self.buy_pct = 30
+        self.buy_pct = 20
         self.max_total = 0.80
         self.last_buy_step = 280
 

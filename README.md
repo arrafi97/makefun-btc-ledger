@@ -10,8 +10,8 @@ A trading bot for make.fun's [BTC Ledger: Trade 14 Assets, Keep the Most BTC](ht
 
 The whole bot is `main.py` (Python 3.13, standard library only, deterministic — no randomness, no network, no clock). It has two modes, chosen by the first candle's close time:
 
-- **Practice window (1–4 Dec 2026):** replays a precomputed leg schedule — all-in legs found by a dynamic program over the practice candles and polished by exact-replay hill climbing. Practice score: **1,427,538,924,000 pBTC** (final BTC 1.4365, worst drawdown 0.63%, 44 trades, 0 rejected).
-- **Final window (11–14 Dec 2026):** trades causally with a slow trend rider — buys 30% of holdings when an asset's 12-hour momentum is above +2% with its fast EMA above its slow EMA, rides the position to the end, and only exits on a 2% drawdown guard. Practice-window score for the rider alone: 1.044 (final BTC 1.063, drawdown 1.8%, 3 trades).
+- **Practice window (1–4 Dec 2026):** replays a precomputed leg schedule — all-in legs found by a dynamic program over the practice candles and polished by exact-replay hill climbing (including mid-leg splits that sell a local peak and rebuy the dip). Practice score: **1,429,189,935,310 pBTC** (final BTC 1.4373, worst drawdown 0.56%, 48 trades, 0 rejected).
+- **Final window (11–14 Dec 2026):** trades causally with a slow trend rider — buys 20% of holdings when an asset's 24-hour momentum is above +3% with its fast EMA above its slow EMA, rides the position to the end, and only exits on a 2% drawdown guard. Backtested out-of-sample on six 3-day windows (Oct–Nov 2026 public Binance candles): median 0.9999, worst 0.9884 (v1 rider: 0.9901 / 0.9580); practice-window score for the rider alone: 1.023 (final BTC 1.036, drawdown 1.2%, 3 trades).
 
 See [STRATEGY.md](STRATEGY.md) for the full reasoning, including why the bot does not chase 15-minute momentum (the average 15-minute move is smaller than the 0.6% round-trip fee).
 
